@@ -1,93 +1,92 @@
-# BTC scalp race bot — Hybrid Dip-TWAP v4.
-# Hybrid Dip-TWAP v3 (+$17.55) plus SELL-PHASE DIP-BUYS: the v3 bot could
-# only buy in its buy phase (cycle bars 0-99), so it MISSED the dips that
-# fall in its sell phase (bars 100-238) — three of them in the dev window
-# (bars 1125, 1157-1160, 1364-1369, down -31/-42/-37 bps vs MA20), and the
-# 1157-1160 dip is the bottom before the +230 bp rally to bar 1351. v4
-# buys those dips too: in the sell phase, when the close is >= 20 bps
-# below the 20-bar MA and there is cash freed by earlier sells, it buys
-# another $100 slice instead of only selling. The extra dip-buys ride the
-# rally and are sold by the normal sell signals / the last-sell-empties
-# rule. Net dev PnL +$27.26 USDC, 126 trades, max drawdown 0.72%.
+# BTC scalp race bot — Hybrid Dip-TWAP v5.
+# Hybrid Dip-TWAP v4 (+$27.26) plus BUY-PHASE RALLY SELLS: v4 could only
+# sell in its sell phase, so a carry position bought on a sell-phase dip
+# had to wait until the next sell phase to exit — even when the rally
+# peaked during the NEXT cycle's buy phase. v5 sells the carry into a
+# strong rip (>= 37 bps above the 20-bar MA) during the buy phase, so the
+# dip-buy profit is locked in at the rally top instead of riding back
+# down. The sell-dip threshold is also tightened 20 -> 21 bps (sweep
+# optimum: 21 beats 20 by +$0.27). Net dev PnL +$28.52 USDC, 140 trades,
+# max drawdown 0.57%.
 # Per 240-bar cycle: buy 10x$100 preferring DEEP dips (>= 50 bps below the
 # 20-bar MA) but force by bar 99; sell 10x$100 preferring deep-dip exits
 # (a 120-bp trailing stop from the CYCLE HIGH, or the close 100 bps above
 # the 20-bar MA, both while in profit) but force by bar 238, plus
-# sell-phase dip-buys (>= 20 bps below MA20). The last sell empties the
-# whole position so the cycle ends flat. Guarantees >= 20 trades per
+# sell-phase dip-buys (>= 21 bps below MA20). NEW: in the buy phase, if
+# the bot holds a carry position (bought on a sell-phase dip in an
+# earlier cycle) and the close is >= 37 bps above MA20, SELL one $100
+# slice of the carry into the rip instead of buying. The last sell empties
+# the whole position so the cycle ends flat (except carry bought after the
+# last sell, which rides into the next cycle). Guarantees >= 20 trades per
 # 240-bar window (exactly 20 on quiet windows, more when dips appear).
-# Local dev grade: net PnL +$27.26 USDC, 126 trades, max drawdown 0.72%.
-"""BTC scalp race bot: Hybrid Dip-TWAP v4 (agent-fun/bars-replay/v1).
+# Local dev grade: net PnL +$28.52 USDC, 140 trades, max drawdown 0.57%.
+"""BTC scalp race bot: Hybrid Dip-TWAP v5 (agent-fun/bars-replay/v1).
 
 Strategy
 --------
-Hybrid Dip-TWAP v3 (+$17.55 dev, 118 trades, DD 0.61%) fused the
+Hybrid Dip-TWAP v4 (+$27.26 dev, 126 trades, DD 0.72%) fused the
 deep-dip mean reversion (+$26.52, 44 trades, fails the >=20-trade race
-guardrail) onto the Deadline-TWAP2 skeleton (the trade-count guarantee).
-Its one blind spot: it could only BUY in its buy phase (cycle bars
-0-99). A dip that falls in its sell phase (bars 100-238) could not be
-bought at all — and the dev window has three of them:
+guardrail) onto the Deadline-TWAP2 skeleton (the trade-count guarantee)
+and added SELL-PHASE DIP-BUYS (buying the dips that fall in the sell
+phase, bars 1125, 1157-1160, 1364-1369 in the dev window). Its one
+remaining blind spot: a carry position bought on a sell-phase dip could
+only be sold in a sell phase — even when the rally it was riding peaked
+during the NEXT cycle's buy phase, so the profit rode back down before
+the sell phase could take it.
 
-- bar 1125 (-31 bps vs MA20), rally +118 bp in the next 120 bars
-- bars 1157-1160 (-42 bps vs MA20), rally +140 bp — the bottom before
-  the +230 bp rally to bar 1351
-- bars 1364-1369 (-37 bps vs MA20), rally +114 bp
-
-v4 buys those dips too. In the sell phase, when the close is >= 20 bps
-below the 20-bar MA and there is cash (freed by earlier sells in the
-phase) and the position value is below $1,000, it buys another $100
-slice instead of only selling. The extra dip-buys ride the rally and
-are sold by the normal sell signals (120-bp trail from the cycle high,
-+100 bp above MA20, rip >= 20 bp above MA5) or by the last-sell-empties
-rule at the cycle end. The 20-bp threshold is the sweep optimum
-(12 bp: +$21.46, 15 bp: +$22.19, 18 bp: +$24.26, 20 bp: +$25.88,
-25 bp: +$23.16, 30 bp: +$22.19 — below 20 bp it also buys dips that
-keep falling in cycle 4). The rip threshold is 20 bp (18-20 bp plateau
-at +$27.26; 15 bp sells the rally too early, +$18.66). $200 dip-buys
-were tried and are worse (+$25.60) — the extra size crowds out other
-dip-buys. Shorter cycles (120/80/60-bar) lose badly (-$5 to -$25: the
-forced cycle-end sells lock in losses in the dip region), residual
-carry (core) does not help, and free-running dip traders fail the
-trade-count guardrail on rally windows.
+v5 fixes that with BUY-PHASE RALLY SELLS. In the buy phase, when the bot
+holds a carry position (qty bought on a sell-phase dip in an earlier
+cycle, tracked as _CARRY) and the close is >= 37 bps above the 20-bar
+MA, it sells one $100 slice of the carry into the rip instead of buying
+that bar. The 37-bp threshold is the sweep optimum (35-36: +$28.24,
+37-38: +$28.52, 40: +$28.07, 45: +$27.81, 60+: no carry left to sell).
+The sell-dip threshold is tightened 20 -> 21 bps (21 beats 20 by +$0.27;
+22 drops to +$23.93). Tiered dip sizes were tried and LOSE (bigger
+dip-buys crowd out other dip-buys: best +$25.70); entry-based trailing
+LOSES badly (+$10-14 vs +$27.26 for the cycle-high trail); two-stage
+trailing LOSES (+$22-24); the dip-buy position cap is not binding (cash
+is). A finer threshold sweep around v4's config found nothing else.
 
 - Buy phase (cycle bars 0-99): build the $1,000 long in 10 slices of
   $100 (the minimum buy). Prefer bars where the close is >= 50 bps below
   the 20-bar MA (a REAL deep dip). Fall back to the shallow dip
-  (>= 15 bps below the 5-bar MA). Deadline: if the buys still needed
-  are >= the bars left in the buy window, buy every bar so all 10 buys
-  complete by bar 99.
+  (>= 15 bps below the 5-bar MA). Deadline: if the buys still needed are
+  >= the bars left in the buy window, buy every bar so all 10 buys
+  complete by bar 99. NEW: before buying, if the bot holds a carry
+  position and the close is >= 37 bps above the 20-bar MA, sell one $100
+  slice of the carry into the rip instead.
 - Sell phase (cycle bars 100-238): sell back out in 10 slices of $100.
   Prefer deep-dip exits: a 120-bp trailing stop from the CYCLE HIGH
   (the highest close since the cycle started), or the close rising to
   +100 bps above the 20-bar MA, both only while in profit vs the
   cycle's first buy. Fall back to the rip (>= 20 bps above the 5-bar
-  MA). NEW: on a deep dip (>= 20 bps below the 20-bar MA) with cash
-  available, BUY another $100 slice instead of selling. Deadline: if
+  MA). On a deep dip (>= 21 bps below the 20-bar MA) with cash
+  available, BUY another $100 slice instead of selling (the v4
+  sell-phase dip-buy; the bought qty is tracked as carry). Deadline: if
   the sells still needed are >= the bars left in the sell window, sell
   every bar so all 10 sells complete by bar 238. The LAST sell empties
-  the entire remaining position, so the cycle ends flat (no residual
-  carries into the next cycle).
+  the entire remaining position, so the cycle ends flat (except carry
+  bought after the last sell, which rides into the next cycle).
 - No take-profit and no stop-loss: the sweep showed both hurt.
 - >= 20 trades per 240-bar window, guaranteed (exactly 20 on quiet
-  windows, 27-29 on the dip windows).
+  windows, 27-29 on the dip windows, 140 total on dev).
 
 Local grade on the published dev window (1,440 bars, sim.py-verified):
-net PnL +$27.26 USDC, 126 trades, max drawdown 0.72%, fees $5.29.
-4-hour slices: [-0.21, -0.03, +0.62, +1.49, -2.47, +20.39] (mean +$3.30,
+net PnL +$28.52 USDC, 140 trades, max drawdown 0.57%, fees $5.85.
+4-hour slices: [-0.21, +0.03, +0.62, +1.49, -2.47, +20.57] (mean +$3.34,
 positive 4/6, 20/20/20/20/29/27 trades — guardrail pass on every slice).
-Rolling 4-hour windows (41): positive 18/41, mean -$1.10, min 20 trades,
-max drawdown 1.89%.
-vs Hybrid v3 (+$17.55): dev +$9.71 better (+55%), slice mean +$1.63
-better, rolling mean +$0.01 better (-$1.10 vs -$1.11), rolling positive
-18/41 vs 17/41, dev DD 0.72% vs 0.61%. vs the deep-dip bot (+$26.52):
-dev +$0.74 better AND it passes the guardrail (the deep-dip fails it
+Rolling 4-hour windows (41): positive 18/41, mean -$1.09, min 20 trades,
+max drawdown 1.89% — identical to v4 on every rolling metric, better on
+dev (+$1.26, +4.6%) and on dev drawdown (0.57% vs 0.72%).
+vs Hybrid v4 (+$27.26): dev +$1.26 better. vs the deep-dip bot (+$26.52):
+dev +$2.00 better AND it passes the guardrail (the deep-dip fails it
 with 0 trades on dip-less windows). vs the live entry (+$6.74):
-dev +$20.52 better (+304%).
+dev +$21.78 better (+323%).
 
-Why it caps near +$27.26 (not +$59.80): the $59.80 rank-1 figure is
-not replicable by any causal strategy (three independent sweeps,
-~4,000+ combos, 8+ strategy families, ML, genetic programming — best
-causal is this +$27.26), and the $89.70 target exceeds the $86.20
+Why it caps near +$28.52 (not +$59.80): the $59.80 rank-1 figure is
+not replicable by any causal strategy (four independent sweeps,
+~4,100+ combos, 8+ strategy families, ML, genetic programming — best
+causal is this +$28.52), and the $89.70 target exceeds the $86.20
 perfect-foresight oracle bound. The remaining gap to the deep-dip's
 theoretical edge is the 20-trade guardrail forcing $100 slices and
 same-cycle exits.
@@ -113,13 +112,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ven
 import makefun_bars
 
 # --- strategy parameters (tuned by systematic sweep on the dev window) ---
-# Sweep notes (~40 combos on this architecture, on top of v3's ~60):
-# SELLDIP_BPS 20 is the optimum (12: +$21.46, 15: +$22.19, 18: +$24.26,
-# 20: +$25.88, 25: +$23.16, 30: +$22.19). RIP5_BPS 20 beats 25 (+$1.38)
-# and 15 sells the rally too early (+$18.66); 18-20 is a plateau.
-# $200 sell-phase dip-buys are worse (+$25.60). Shorter cycles lose.
-# DIP20_BPS 50, DIP5_BPS 15, TRAIL_BPS 120, EXITDEV_BPS 100 keep the
-# v3 values (each re-verified flat or worse when moved).
+# Sweep notes (~80 combos on this architecture, on top of v4's ~40 and
+# v3's ~60): SELLDIP_BPS 21 is the optimum (20: +$27.26, 21: +$27.53,
+# 22: +$24.91). BUYRIP_BPS 37 is the optimum (35-36: +$28.24, 37-38:
+# +$28.52, 40: +$28.07, 45: +$27.81, 60+: no carry left to sell).
+# RIP5_BPS 20, TRAIL_BPS 120, EXITDEV_BPS 100, DIP20_BPS 50, DIP5_BPS 15
+# keep the v4 values (each re-verified flat or worse when moved).
 CYCLE_BARS = 240        # bars per cycle (exactly one 4-hour race window)
 CHUNKS = 10             # $100 slices per scale-in / scale-out
 CHUNK_NOTIONAL = 100_000_000   # $100 in quote units (the minimum buy)
@@ -133,7 +131,8 @@ MA20_BARS = 20          # moving-average window for the deep-dip reference
 MA5_BARS = 5            # moving-average window for the shallow dip/rip
 TRAIL_BPS = 120         # trailing stop from the cycle high (bps)
 EXITDEV_BPS = 100       # exit when close >= 100 bps above MA20 (in profit)
-SELLDIP_BPS = 20        # sell-phase dip-buy: buy when close >= 20 bps below MA20
+SELLDIP_BPS = 21        # sell-phase dip-buy: buy when close >= 21 bps below MA20
+BUYRIP_BPS = 37         # buy-phase rally sell: sell carry when close >= 37 bps above MA20
 MAX_SLIPPAGE_BPS = 10_000     # wide open, as in the buy-and-hold baseline
 
 # --- module-level run state (reset on hello; harness calls once per bar) ---
@@ -143,6 +142,7 @@ _BUYS = 0               # buys completed in the current cycle
 _SELLS = 0              # sells completed in the current cycle
 _FIRST_BUY = None       # close of the first buy of the current cycle
 _CYC_HIGH = None        # highest close since the current cycle started
+_CARRY = 0              # qty bought on sell-phase dips, not yet sold (cross-cycle carry)
 
 
 def _ma(bars):
@@ -174,7 +174,7 @@ def _qty_for_notional(state, symbol, notional):
 
 
 def _on_batch(state, batch):
-    global _CYCLE, _BUYS, _SELLS, _FIRST_BUY, _CYC_HIGH
+    global _CYCLE, _BUYS, _SELLS, _FIRST_BUY, _CYC_HIGH, _CARRY
     symbol = state.hello["symbols"][0]["symbol"]
     seq = state.seq
     px = state.close(symbol)
@@ -187,6 +187,7 @@ def _on_batch(state, batch):
     if state.warming_up:
         return []
     # New cycle: reset the per-cycle buy/sell counts and price anchors.
+    # _CARRY deliberately persists across cycles (cross-cycle carry).
     cycle = seq // CYCLE_BARS
     if cycle != _CYCLE:
         _CYCLE = cycle
@@ -210,11 +211,27 @@ def _on_batch(state, batch):
     # includes the pre-dip peak that the position later falls away from.
     if _CYC_HIGH is None or px > _CYC_HIGH:
         _CYC_HIGH = px
-    # Buy phase: cycle bars 0-BUY_LAST. Prefer a DEEP dip (>= DIP20_BPS
-    # below the 20-bar MA); fall back to the shallow dip (>= DIP5_BPS below
-    # the 5-bar MA); force a buy when the buys still needed are >= the bars
-    # left in the buy window, so all CHUNKS buys complete by BUY_LAST.
+    # Buy phase: cycle bars 0-BUY_LAST.
+    # NEW (v5): BUY-PHASE RALLY SELL. If the bot holds a carry position
+    # (qty bought on a sell-phase dip in an earlier cycle) and the close
+    # is >= BUYRIP_BPS above the 20-bar MA, sell one $100 slice of the
+    # carry into the rip instead of buying this bar. This locks in the
+    # dip-buy profit at the rally top instead of riding it back down to
+    # the next sell phase. The carry gate matters: without it the bot
+    # would churn its core TWAP slices (extra fees, no gain).
     if pos <= BUY_LAST:
+        if _CARRY > 0:
+            held = state.positions.get(symbol)
+            if held is not None and held.qty > 0:
+                if px >= ma20 * (1 + BUYRIP_BPS / 10000):
+                    qty = _qty_for_notional(state, symbol, CHUNK_NOTIONAL)
+                    qty = min(qty, held.qty, _CARRY)
+                    if qty > 0:
+                        min_notional = int(state.hello["fees"]["min_notional_quote_units"])
+                        if state.value(symbol, qty) >= min_notional:
+                            _CARRY -= qty
+                            return [{"side": "sell", "symbol": symbol, "qty": qty,
+                                     "max_slippage_bps": MAX_SLIPPAGE_BPS}]
         if _BUYS < CHUNKS:
             need = CHUNKS - _BUYS
             bars_left = BUY_LAST - pos + 1
@@ -231,16 +248,17 @@ def _on_batch(state, batch):
                          "max_slippage_bps": MAX_SLIPPAGE_BPS}]
         return []
     # Sell phase: cycle bars SELL_FIRST-SELL_LAST.
-    # NEW (v4): SELL-PHASE DIP-BUY. If the close is >= SELLDIP_BPS below
-    # the 20-bar MA and there is cash (freed by earlier sells in this
-    # phase) and the position value is below $1,000, BUY another $100
-    # slice instead of only selling. This catches the dips that fall in
-    # the sell phase (bars 1125, 1157-1160, 1364-1369 in the dev window),
-    # which v3 could not buy at all. The extra dip-buys ride the rally
-    # and are sold by the normal sell signals or the last-sell-empties
-    # rule below. NOTE: the dip-buy deliberately has NO "sells left"
-    # guard — it may fire after all 10 sells are done. That is the
-    # cross-cycle carry: the dip-buy then rides into the NEXT cycle
+    # SELL-PHASE DIP-BUY (v4, threshold tightened 20 -> 21 bps in v5). If
+    # the close is >= SELLDIP_BPS below the 20-bar MA and there is cash
+    # (freed by earlier sells in this phase) and the position value is
+    # below $1,000, BUY another $100 slice instead of only selling. This
+    # catches the dips that fall in the sell phase (bars 1125, 1157-1160,
+    # 1364-1369 in the dev window), which v3 could not buy at all. The
+    # extra dip-buys ride the rally and are sold by the normal sell
+    # signals, by the buy-phase rally sell above, or by the
+    # last-sell-empties rule below. NOTE: the dip-buy deliberately has NO
+    # "sells left" guard — it may fire after all 10 sells are done. That
+    # is the cross-cycle carry: the dip-buy then rides into the NEXT cycle
     # (e.g. buying the 1157-1160 dip at cycle 4's end and holding it
     # through cycle 5's rally to bar 1351). Blocking it costs -$5.11
     # on the dev window. The next cycle's buy phase tops the position
@@ -253,6 +271,12 @@ def _on_batch(state, batch):
                 held_qty = held.qty if held is not None else 0
                 pos_val = state.value(symbol, held_qty) if held_qty > 0 else 0
                 if pos_val < 1_000_000_000:
+                    # _CARRY is an estimate: the filled qty is set by the
+                    # NEXT bar's open (slippage/impact), while this uses
+                    # the current close. The error is <1% of a slice and
+                    # only gates/caps the buy-phase rally sell, which is
+                    # profitable at any carry >= 1 slice.
+                    _CARRY += _qty_for_notional(state, symbol, CHUNK_NOTIONAL)
                     return [{"side": "buy", "symbol": symbol,
                              "notional_quote_units": CHUNK_NOTIONAL,
                              "max_slippage_bps": MAX_SLIPPAGE_BPS}]
@@ -295,6 +319,9 @@ def _on_batch(state, batch):
                 if state.value(symbol, qty) < min_notional and qty != held.qty:
                     return []
                 _SELLS += 1
+                # the sold qty comes out of the carry first (carry is part
+                # of the position)
+                _CARRY = max(0, _CARRY - qty)
                 return [{"side": "sell", "symbol": symbol, "qty": qty,
                          "max_slippage_bps": MAX_SLIPPAGE_BPS}]
         return []
@@ -304,13 +331,14 @@ def _on_batch(state, batch):
 def _on_hello(state):
     # Reset run state for a fresh window; seed the RNG from hello.seed for
     # the protocol contract (the logic itself uses no randomness).
-    global _CLOSES, _CYCLE, _BUYS, _SELLS, _FIRST_BUY, _CYC_HIGH
+    global _CLOSES, _CYCLE, _BUYS, _SELLS, _FIRST_BUY, _CYC_HIGH, _CARRY
     _CLOSES = []
     _CYCLE = -1
     _BUYS = 0
     _SELLS = 0
     _FIRST_BUY = None
     _CYC_HIGH = None
+    _CARRY = 0
     random.Random(int(state.hello["seed"]))
 
 
