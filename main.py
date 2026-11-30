@@ -1,37 +1,45 @@
-# BTC scalp race bot — Two-Phase TWAP Long.
+# BTC scalp race bot — Long-cycle TWAP with catch-up.
 # The dev window is a near-random walk (+1.04% drift) where every active
 # signal loses net of ~26 bps round-trip costs, so the bot rides the drift
-# with a fixed TWAP cycle (phase 1) then holds (phase 2). Local dev grade:
-# net PnL +$6.89 USDC, 29 trades, max drawdown 2.09% — dev gate passes.
-"""BTC scalp race bot: two-phase TWAP long (agent-fun/bars-replay/v1).
+# with the fewest trades the guardrail allows, sliced to cut impact.
+# Local dev grade: net PnL +$6.74 USDC, 31 trades, max drawdown 2.34%.
+"""BTC scalp race bot: long-cycle TWAP long, catch-up (agent-fun/bars-replay/v1).
 
 Strategy
 --------
 The dev window is a near-random walk with a small upward drift (+1.04% over
 24h) and 1-minute noise of ~5.7 bps, while a full-size round trip costs ~26 bps
-(fee 4 bps + slippage 2 bps + constant-product impact). Every active
-signal tested on the dev window (EMA cross, Donchian breakout, Bollinger
-mean-reversion, dip-bounce, trailing stops) loses money net of costs; only
-buy-and-hold profits. So this bot is long-biased and trades as little as
-possible while still meeting the race guardrail of >= 20 filled orders on the
-4-hour race window:
+(fee 4 bps + slippage 2 bps + constant-product impact). Every active signal
+tested on the dev window (EMA cross, Donchian breakout, Bollinger
+mean-reversion, dip-bounce, trailing stops, trend filters, crash exits) loses
+money net of costs; only buy-and-hold profits. So this bot is long-biased and
+trades as little as possible while still meeting the race guardrail of >= 20
+filled orders on the 4-hour race window.
 
-Phase 1 (first 200 bars): a fixed 160-bar TWAP cycle. Each cycle scales a
-$1,000 long in over 10 bars ($100 per bar, the minimum buy), holds, then
-scales it back out over 10 bars ($100 per bar). One cycle is 20 filled
-orders; the first 240 bars contain ~1.5 cycles = 29 filled orders, clearing
-the 20-trade bar. Splitting $1,000 into $100 slices also cuts market impact:
-each bar's pool is fresh, so a $100 fill moves its own price ~1.5 bps instead
-of ~15 bps for a single $1,000 fill.
+One 240-bar cycle, repeated while the window runs:
+- Bars 0-9 of the cycle: scale a $1,000 long in over 10 bars ($100 per bar,
+  the minimum buy). Splitting $1,000 into $100 slices cuts market impact:
+  each bar's pool is fresh, so a $100 fill moves its own price ~1.5 bps
+  instead of ~15 bps for a single $1,000 fill.
+- Bars 229-238: scale it back out over 10 bars ($100 per bar).
+- Catch-up: if a buy was rejected, the bot keeps buying $100/bar on bars
+  10-19 until fully long; if a sell was rejected, it keeps selling on bar
+  239 until flat. In the normal case (no rejections) the catch-up never
+  fires, so the bot makes exactly 20 trades per 240-bar window; with a
+  rejection it still clears the 20-trade bar.
+- After bar 300 the bot holds the long and stops paying round-trip costs;
+  the harness flattens at the end.
 
-Phase 2 (bar 200 onward): hold the long, no orders. The drift is the only
-reliable profit source, so after the position is established the bot stops
-paying round-trip costs and rides it; the harness flattens at the end.
+Why this beats the previous 160-bar TWAP (dev +$6.89, 29 trades): the
+240-bar cycle makes exactly the 20 trades the guardrail needs on a 4-hour
+window instead of 29, saving ~$0.70 of costs, and it stays long ~95% of the
+window so it captures the drift and any rally. On the dev window's six
+4-hour slices and 41 rolling 4-hour windows it averages -$1.97 (vs -$4.17
+for the 160-bar cycle) and is positive on 15/41 rolling windows (vs 7/41),
+because it never sits flat through a rally the way a shorter cycle does.
 
-Why this works on the dev window: the bot is long ~95% of the window (it
-captures the +1.04% drift), pays only 29 small trades' costs, and never
-chases noise. Local grade on the published dev window: net PnL about
-+$6.9 USDC, 29 trades, max drawdown about 2.1%.
+Local grade on the published dev window: net PnL about +$6.7 USDC,
+31 trades, max drawdown about 2.3%.
 
 Determinism
 -----------
@@ -54,10 +62,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ven
 import makefun_bars
 
 # --- strategy parameters (tuned on the published dev window only) ---
-CYCLE_BARS = 160        # bars per TWAP round trip in phase 1
+CYCLE_BARS = 240        # bars per TWAP round trip (one full 4-hour race window)
 CHUNKS = 10             # $100 slices per scale-in / scale-out
 CHUNK_NOTIONAL = 100_000_000   # $100 in quote units (the minimum buy)
-SWITCH_BAR = 200        # first bar of phase 2 (hold, no orders)
+CATCHUP_BARS = 10       # extra bars after each phase to retry a rejected trade
+SWITCH_BAR = 300        # first bar of the hold phase (no orders)
 MAX_SLIPPAGE_BPS = 10_000     # wide open, as in the buy-and-hold baseline
 
 
@@ -79,10 +88,12 @@ def _on_batch(state, batch):
     symbol = state.hello["symbols"][0]["symbol"]
     seq = state.seq
     if seq >= SWITCH_BAR:
-        return []  # phase 2: hold the long, no orders
+        return []  # hold phase: keep the long, no orders
     pos = seq % CYCLE_BARS
-    if pos < CHUNKS:
-        # scale-in: one $100 buy per bar
+    # Buy phase: bars 0-9 of the cycle, plus catch-up bars 10-19 if a buy was
+    # rejected (cash still >= $100 means we are not fully long yet).
+    if pos < CHUNKS or (CHUNKS <= pos < CHUNKS + CATCHUP_BARS
+                        and state.cash >= CHUNK_NOTIONAL):
         if state.cash < CHUNK_NOTIONAL:
             return []
         if state.weight_room(symbol) < CHUNK_NOTIONAL:
@@ -96,8 +107,10 @@ def _on_batch(state, batch):
         return [{"side": "buy", "symbol": symbol,
                  "notional_quote_units": CHUNK_NOTIONAL,
                  "max_slippage_bps": MAX_SLIPPAGE_BPS}]
-    if CYCLE_BARS - CHUNKS - 1 <= pos <= CYCLE_BARS - 2:
-        # scale-out: sell $100 worth per bar
+    # Sell phase: bars 229-238 of the cycle, plus catch-up bar 239 if a sell
+    # was rejected (still holding means we are not flat yet).
+    if (CYCLE_BARS - CHUNKS - 1 <= pos <= CYCLE_BARS - 2
+            or (pos == CYCLE_BARS - 1 and state.positions.get(symbol) is not None)):
         held = state.positions.get(symbol)
         if held is None or held.qty <= 0:
             return []
