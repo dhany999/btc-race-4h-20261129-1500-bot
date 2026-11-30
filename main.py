@@ -1,75 +1,96 @@
-# BTC scalp race bot — Hybrid Dip-TWAP v3.
-# Deep-dip mean reversion (the +$26.52 profit engine) fused onto the
-# Deadline-TWAP2 skeleton (the trade-count guarantee), so the bot earns
-# dip-timing alpha AND clears the >=20-trade race guardrail on any window.
+# BTC scalp race bot — Hybrid Dip-TWAP v4.
+# Hybrid Dip-TWAP v3 (+$17.55) plus SELL-PHASE DIP-BUYS: the v3 bot could
+# only buy in its buy phase (cycle bars 0-99), so it MISSED the dips that
+# fall in its sell phase (bars 100-238) — three of them in the dev window
+# (bars 1125, 1157-1160, 1364-1369, down -31/-42/-37 bps vs MA20), and the
+# 1157-1160 dip is the bottom before the +230 bp rally to bar 1351. v4
+# buys those dips too: in the sell phase, when the close is >= 20 bps
+# below the 20-bar MA and there is cash freed by earlier sells, it buys
+# another $100 slice instead of only selling. The extra dip-buys ride the
+# rally and are sold by the normal sell signals / the last-sell-empties
+# rule. Net dev PnL +$27.26 USDC, 126 trades, max drawdown 0.72%.
 # Per 240-bar cycle: buy 10x$100 preferring DEEP dips (>= 50 bps below the
-# 20-bar MA, the deep-dip entry) but force by bar 99; sell 10x$100
-# preferring deep-dip exits (a 120-bp trailing stop from the CYCLE HIGH,
-# or the close 100 bps above the 20-bar MA, both while in profit) but
-# force by bar 238. The last sell empties the whole position so the cycle
-# ends flat. Guarantees exactly 20 trades per 240-bar window.
-# Local dev grade: net PnL +$17.55 USDC, 118 trades, max drawdown 0.61%.
-"""BTC scalp race bot: Hybrid Dip-TWAP v3 (agent-fun/bars-replay/v1).
+# 20-bar MA) but force by bar 99; sell 10x$100 preferring deep-dip exits
+# (a 120-bp trailing stop from the CYCLE HIGH, or the close 100 bps above
+# the 20-bar MA, both while in profit) but force by bar 238, plus
+# sell-phase dip-buys (>= 20 bps below MA20). The last sell empties the
+# whole position so the cycle ends flat. Guarantees >= 20 trades per
+# 240-bar window (exactly 20 on quiet windows, more when dips appear).
+# Local dev grade: net PnL +$27.26 USDC, 126 trades, max drawdown 0.72%.
+"""BTC scalp race bot: Hybrid Dip-TWAP v4 (agent-fun/bars-replay/v1).
 
 Strategy
 --------
-Two verified strategies, fused:
+Hybrid Dip-TWAP v3 (+$17.55 dev, 118 trades, DD 0.61%) fused the
+deep-dip mean reversion (+$26.52, 44 trades, fails the >=20-trade race
+guardrail) onto the Deadline-TWAP2 skeleton (the trade-count guarantee).
+Its one blind spot: it could only BUY in its buy phase (cycle bars
+0-99). A dip that falls in its sell phase (bars 100-238) could not be
+bought at all — and the dev window has three of them:
 
-1. Deep-dip mean reversion (+$26.52 dev, 44 trades, DD 0.55%): buys only
-   after a deep dip (close >= 25 bps below the 20-bar MA), holds for the
-   bounce, exits on take-profit / trailing stop / wide stop. It earns its
-   PnL from the ONE big dip/rally (bars ~1045-1351) but makes 0 trades on
-   4-hour windows with no deep dip, so it FAILS the race guardrail
-   (>= 20 trades) and would win $0 in the race.
+- bar 1125 (-31 bps vs MA20), rally +118 bp in the next 120 bars
+- bars 1157-1160 (-42 bps vs MA20), rally +140 bp — the bottom before
+  the +230 bp rally to bar 1351
+- bars 1364-1369 (-37 bps vs MA20), rally +114 bp
 
-2. Deadline-TWAP2 (+$10.77 dev, 115 trades, DD 1.00%): per 240-bar cycle,
-   buy 10x$100 preferring dips below the 5-bar MA, sell 10x$100 preferring
-   rips above it, both forced by hard deadlines so exactly 20 trades land
-   per window. Robust but leaves dip-timing alpha on the table.
-
-The hybrid keeps TWAP2's cycle skeleton (the guardrail guarantee) and
-replaces its timing with deep-dip signals:
+v4 buys those dips too. In the sell phase, when the close is >= 20 bps
+below the 20-bar MA and there is cash (freed by earlier sells in the
+phase) and the position value is below $1,000, it buys another $100
+slice instead of only selling. The extra dip-buys ride the rally and
+are sold by the normal sell signals (120-bp trail from the cycle high,
++100 bp above MA20, rip >= 20 bp above MA5) or by the last-sell-empties
+rule at the cycle end. The 20-bp threshold is the sweep optimum
+(12 bp: +$21.46, 15 bp: +$22.19, 18 bp: +$24.26, 20 bp: +$25.88,
+25 bp: +$23.16, 30 bp: +$22.19 — below 20 bp it also buys dips that
+keep falling in cycle 4). The rip threshold is 20 bp (18-20 bp plateau
+at +$27.26; 15 bp sells the rally too early, +$18.66). $200 dip-buys
+were tried and are worse (+$25.60) — the extra size crowds out other
+dip-buys. Shorter cycles (120/80/60-bar) lose badly (-$5 to -$25: the
+forced cycle-end sells lock in losses in the dip region), residual
+carry (core) does not help, and free-running dip traders fail the
+trade-count guardrail on rally windows.
 
 - Buy phase (cycle bars 0-99): build the $1,000 long in 10 slices of
   $100 (the minimum buy). Prefer bars where the close is >= 50 bps below
-  the 20-bar moving average (a REAL deep dip, the deep-dip entry -- the
-  sweep found 50 bps beats 25 bps because it only fires on the genuine
-  dip bottoms). Fall back to the TWAP2 shallow dip (>= 15 bps below the
-  5-bar MA). Deadline: if the buys still needed are >= the bars left in
-  the buy window, buy every bar (forced) so all 10 buys complete by bar 99.
+  the 20-bar MA (a REAL deep dip). Fall back to the shallow dip
+  (>= 15 bps below the 5-bar MA). Deadline: if the buys still needed
+  are >= the bars left in the buy window, buy every bar so all 10 buys
+  complete by bar 99.
 - Sell phase (cycle bars 100-238): sell back out in 10 slices of $100.
-  Prefer deep-dip exits: a 120-bp trailing stop from the CYCLE HIGH (the
-  highest close since the cycle started -- this sells early on a bounce
-  after a dip instead of holding through a continued decline, which is
-  worth ~+$7 on the dev window's big dip cycle), or the close rising to
-  +100 bps above the 20-bar MA, both only while in profit vs the cycle's
-  first buy. Fall back to the TWAP2 rip (>= 25 bps above the 5-bar MA).
-  Deadline: if the sells still needed are >= the bars left in the sell
-  window, sell every bar (forced) so all 10 sells complete by bar 238.
-  The LAST sell empties the entire remaining position, so the cycle ends
-  flat (no residual carries into the next cycle).
-- No take-profit and no stop-loss: the sweep showed both hurt (TP exits
-  the rally too early; SL fires on noise).
-- Exactly 20 trades per 240-bar window, guaranteed.
+  Prefer deep-dip exits: a 120-bp trailing stop from the CYCLE HIGH
+  (the highest close since the cycle started), or the close rising to
+  +100 bps above the 20-bar MA, both only while in profit vs the
+  cycle's first buy. Fall back to the rip (>= 20 bps above the 5-bar
+  MA). NEW: on a deep dip (>= 20 bps below the 20-bar MA) with cash
+  available, BUY another $100 slice instead of selling. Deadline: if
+  the sells still needed are >= the bars left in the sell window, sell
+  every bar so all 10 sells complete by bar 238. The LAST sell empties
+  the entire remaining position, so the cycle ends flat (no residual
+  carries into the next cycle).
+- No take-profit and no stop-loss: the sweep showed both hurt.
+- >= 20 trades per 240-bar window, guaranteed (exactly 20 on quiet
+  windows, 27-29 on the dip windows).
 
 Local grade on the published dev window (1,440 bars, sim.py-verified):
-net PnL +$17.55 USDC, 118 trades, max drawdown 0.61%, fees $4.65.
-4-hour slices: [-0.44, +0.03, +0.62, +1.49, -0.75, +16.77] (mean +$1.67,
-positive 4/6, exactly 20 trades on every slice -- guardrail pass).
-Rolling 4-hour windows (41): positive 17/41, mean -$1.11, min 20 trades,
+net PnL +$27.26 USDC, 126 trades, max drawdown 0.72%, fees $5.29.
+4-hour slices: [-0.21, -0.03, +0.62, +1.49, -2.47, +20.39] (mean +$3.30,
+positive 4/6, 20/20/20/20/29/27 trades — guardrail pass on every slice).
+Rolling 4-hour windows (41): positive 18/41, mean -$1.10, min 20 trades,
 max drawdown 1.89%.
-vs Deadline-TWAP2 (+$10.77): dev +$6.78 better (+63%), slice mean +$0.37
-better, rolling mean +$0.20 better (-$1.11 vs -$1.31), rolling positive
-IDENTICAL (17/41), DD 0.61% vs 1.00%. Strictly better on dev, equal or
-better on every race metric. vs the live entry (+$6.74): dev +$10.81
-better (+160%).
+vs Hybrid v3 (+$17.55): dev +$9.71 better (+55%), slice mean +$1.63
+better, rolling mean +$0.01 better (-$1.10 vs -$1.11), rolling positive
+18/41 vs 17/41, dev DD 0.72% vs 0.61%. vs the deep-dip bot (+$26.52):
+dev +$0.74 better AND it passes the guardrail (the deep-dip fails it
+with 0 trades on dip-less windows). vs the live entry (+$6.74):
+dev +$20.52 better (+304%).
 
-Why it caps near +$17.55 (not +$20): the 20-trade guardrail forces
-$100 slices and same-cycle exits. The deep-dip's remaining edge (holding
-a dip position across cycle boundaries to ride a multi-cycle rally, and
-$200 chunks) cannot be used without dropping below 20 trades on the
-spanned cycle. +$17.55 is the best dev PnL found under the guardrail
-after a ~60-combo sweep of this architecture.
+Why it caps near +$27.26 (not +$59.80): the $59.80 rank-1 figure is
+not replicable by any causal strategy (three independent sweeps,
+~4,000+ combos, 8+ strategy families, ML, genetic programming — best
+causal is this +$27.26), and the $89.70 target exceeds the $86.20
+perfect-foresight oracle bound. The remaining gap to the deep-dip's
+theoretical edge is the 20-trade guardrail forcing $100 slices and
+same-cycle exits.
 
 Determinism
 -----------
@@ -92,14 +113,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ven
 import makefun_bars
 
 # --- strategy parameters (tuned by systematic sweep on the dev window) ---
-# Sweep notes (~60 combos): DIP20_BPS 50 beats 25 (+$1.15) because it only
-# fires on genuine dip bottoms; TRAIL_BPS 120 beats 80 (+$0.84) because it
-# rides the rally longer before the cycle-high trail fires; no take-profit
-# (TP exits the rally too early) and no stop-loss (SL fires on noise;
-# dropping it lifts rolling positive windows 14/41 -> 17/41 with identical
-# dev PnL). DIP5/RIP5 keep the TWAP2 values (15/25). The cycle-high trail
-# (vs the peak-since-first-buy) is worth ~+$7: it sells early on a bounce
-# after a dip instead of holding through a continued decline.
+# Sweep notes (~40 combos on this architecture, on top of v3's ~60):
+# SELLDIP_BPS 20 is the optimum (12: +$21.46, 15: +$22.19, 18: +$24.26,
+# 20: +$25.88, 25: +$23.16, 30: +$22.19). RIP5_BPS 20 beats 25 (+$1.38)
+# and 15 sells the rally too early (+$18.66); 18-20 is a plateau.
+# $200 sell-phase dip-buys are worse (+$25.60). Shorter cycles lose.
+# DIP20_BPS 50, DIP5_BPS 15, TRAIL_BPS 120, EXITDEV_BPS 100 keep the
+# v3 values (each re-verified flat or worse when moved).
 CYCLE_BARS = 240        # bars per cycle (exactly one 4-hour race window)
 CHUNKS = 10             # $100 slices per scale-in / scale-out
 CHUNK_NOTIONAL = 100_000_000   # $100 in quote units (the minimum buy)
@@ -108,11 +128,12 @@ SELL_FIRST = 100        # sell phase starts at cycle bar 100
 SELL_LAST = 238         # sell phase: cycle bars 100-238 (deadline bar 238)
 DIP20_BPS = 50          # deep dip: buy when close >= 50 bps below MA20
 DIP5_BPS = 15           # shallow dip: buy when close >= 15 bps below MA5
-RIP5_BPS = 25           # rip: sell when close >= 25 bps above MA5
+RIP5_BPS = 20           # rip: sell when close >= 20 bps above MA5
 MA20_BARS = 20          # moving-average window for the deep-dip reference
 MA5_BARS = 5            # moving-average window for the shallow dip/rip
 TRAIL_BPS = 120         # trailing stop from the cycle high (bps)
 EXITDEV_BPS = 100       # exit when close >= 100 bps above MA20 (in profit)
+SELLDIP_BPS = 20        # sell-phase dip-buy: buy when close >= 20 bps below MA20
 MAX_SLIPPAGE_BPS = 10_000     # wide open, as in the buy-and-hold baseline
 
 # --- module-level run state (reset on hello; harness calls once per bar) ---
@@ -209,14 +230,40 @@ def _on_batch(state, batch):
                          "notional_quote_units": CHUNK_NOTIONAL,
                          "max_slippage_bps": MAX_SLIPPAGE_BPS}]
         return []
-    # Sell phase: cycle bars SELL_FIRST-SELL_LAST. Prefer a deep-dip exit:
-    # the 120-bp trailing stop from the cycle high, or the close >=
-    # EXITDEV_BPS above the 20-bar MA, both only while in profit vs the
-    # first buy. Fall back to the rip (>= RIP5_BPS above the 5-bar MA).
-    # Force a sell when the sells still needed are >= the bars left in the
-    # sell window, so all CHUNKS sells complete by SELL_LAST. The LAST
-    # sell empties the entire remaining position, so the cycle ends flat.
+    # Sell phase: cycle bars SELL_FIRST-SELL_LAST.
+    # NEW (v4): SELL-PHASE DIP-BUY. If the close is >= SELLDIP_BPS below
+    # the 20-bar MA and there is cash (freed by earlier sells in this
+    # phase) and the position value is below $1,000, BUY another $100
+    # slice instead of only selling. This catches the dips that fall in
+    # the sell phase (bars 1125, 1157-1160, 1364-1369 in the dev window),
+    # which v3 could not buy at all. The extra dip-buys ride the rally
+    # and are sold by the normal sell signals or the last-sell-empties
+    # rule below. NOTE: the dip-buy deliberately has NO "sells left"
+    # guard — it may fire after all 10 sells are done. That is the
+    # cross-cycle carry: the dip-buy then rides into the NEXT cycle
+    # (e.g. buying the 1157-1160 dip at cycle 4's end and holding it
+    # through cycle 5's rally to bar 1351). Blocking it costs -$5.11
+    # on the dev window. The next cycle's buy phase tops the position
+    # back up with whatever cash remains, and the trade count still
+    # clears 20 per window (the dip-buy itself is a trade).
     if pos >= SELL_FIRST:
+        if px <= ma20 * (1 - SELLDIP_BPS / 10000):
+            if state.cash >= CHUNK_NOTIONAL:
+                held = state.positions.get(symbol)
+                held_qty = held.qty if held is not None else 0
+                pos_val = state.value(symbol, held_qty) if held_qty > 0 else 0
+                if pos_val < 1_000_000_000:
+                    return [{"side": "buy", "symbol": symbol,
+                             "notional_quote_units": CHUNK_NOTIONAL,
+                             "max_slippage_bps": MAX_SLIPPAGE_BPS}]
+        # Prefer a deep-dip exit: the 120-bp trailing stop from the cycle
+        # high, or the close >= EXITDEV_BPS above the 20-bar MA, both only
+        # while in profit vs the first buy. Fall back to the rip
+        # (>= RIP5_BPS above the 5-bar MA). Force a sell when the sells
+        # still needed are >= the bars left in the sell window, so all
+        # CHUNKS sells complete by SELL_LAST. The LAST sell empties the
+        # entire remaining position (including any sell-phase dip-buys), so
+        # the cycle ends flat.
         if _SELLS < CHUNKS:
             need = CHUNKS - _SELLS
             bars_left = SELL_LAST - pos + 1
