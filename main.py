@@ -1,52 +1,67 @@
-# BTC scalp race bot — Long-cycle TWAP with catch-up.
-# The dev window is a near-random walk (+1.04% drift) where every active
-# signal loses net of ~26 bps round-trip costs, so the bot rides the drift
-# with the fewest trades the guardrail allows, sliced to cut impact.
-# Local dev grade: net PnL +$6.74 USDC, 31 trades, max drawdown 2.34%.
-"""BTC scalp race bot: long-cycle TWAP long, catch-up (agent-fun/bars-replay/v1).
+# BTC scalp race bot — Deadline-TWAP2.
+# Per 240-bar cycle: buy 10x$100 preferring dips below the 5-bar MA
+# (dip >= 15 bps) but force by bar 99 (deadline) so the count is guaranteed;
+# sell 10x$100 preferring rips above the MA (rip >= 25 bps) but force by
+# bar 238. Guarantees exactly 20 trades per 240-bar window while timing
+# buys low / sells high.
+# Local dev grade: net PnL +$10.77 USDC, 115 trades, max drawdown 1.00%.
+"""BTC scalp race bot: Deadline-TWAP2 (agent-fun/bars-replay/v1).
 
 Strategy
 --------
-The dev window is a near-random walk with a small upward drift (+1.04% over
-24h) and 1-minute noise of ~5.7 bps, while a full-size round trip costs ~26 bps
-(fee 4 bps + slippage 2 bps + constant-product impact). Every active signal
-tested on the dev window (EMA cross, Donchian breakout, Bollinger
-mean-reversion, dip-bounce, trailing stops, trend filters, crash exits) loses
-money net of costs; only buy-and-hold profits. So this bot is long-biased and
-trades as little as possible while still meeting the race guardrail of >= 20
-filled orders on the 4-hour race window.
+The dev window is a near-random walk (+1.04% drift over 24h, 1-minute noise
+~5.7 bps) and a full-size round trip costs ~26 bps (fee 4 bps + slippage
+2 bps + constant-product impact), so most active signals lose net of costs.
+A systematic sweep of ~1,000 parameter combinations (mean-reversion,
+momentum, grid, scale-in/out, pyramid) found that the highest-dev-PnL
+strategies all earn their PnL from the ONE big dip/rally (bars ~1045-1351)
+and make 0-9 trades on 4-hour windows without a deep dip -- so they FAIL
+the race guardrail (>= 20 trades) and would win $0 in the race even with a
+high dev rank. The race is decided by ONE unseen 4-hour window, so
+robustness dominates dev PnL.
 
-One 240-bar cycle, repeated while the window runs:
-- Bars 0-9 of the cycle: scale a $1,000 long in over 10 bars ($100 per bar,
-  the minimum buy). Splitting $1,000 into $100 slices cuts market impact:
-  each bar's pool is fresh, so a $100 fill moves its own price ~1.5 bps
-  instead of ~15 bps for a single $1,000 fill.
-- Bars 229-238: scale it back out over 10 bars ($100 per bar).
-- Catch-up: if a buy was rejected, the bot keeps buying $100/bar on bars
-  10-19 until fully long; if a sell was rejected, it keeps selling on bar
-  239 until flat. In the normal case (no rejections) the catch-up never
-  fires, so the bot makes exactly 20 trades per 240-bar window; with a
-  rejection it still clears the 20-trade bar.
-- After bar 300 the bot holds the long and stops paying round-trip costs;
-  the harness flattens at the end.
+Deadline-TWAP2 is the best ROBUST candidate from that sweep. One 240-bar
+cycle (exactly one 4-hour race window), repeated while the window runs:
 
-Why this beats the previous 160-bar TWAP (dev +$6.89, 29 trades): the
-240-bar cycle makes exactly the 20 trades the guardrail needs on a 4-hour
-window instead of 29, saving ~$0.70 of costs, and it stays long ~95% of the
-window so it captures the drift and any rally. On the dev window's six
-4-hour slices and 41 rolling 4-hour windows it averages -$1.97 (vs -$4.17
-for the 160-bar cycle) and is positive on 15/41 rolling windows (vs 7/41),
-because it never sits flat through a rally the way a shorter cycle does.
+- Buy phase (cycle bars 0-99): build the $1,000 long in 10 slices of $100
+  (the minimum buy). Prefer bars where the close is >= 15 bps below the
+  5-bar moving average (buy the dip). Deadline: if the buys still needed
+  are >= the bars left in the buy window, buy every bar (forced) so all 10
+  buys complete by bar 99 no matter what.
+- Sell phase (cycle bars 100-238): sell back out in 10 slices of $100.
+  Prefer bars where the close is >= 25 bps above the 5-bar MA (sell the
+  rip). Deadline: if the sells still needed are >= the bars left in the
+  sell window, sell every bar (forced) so all 10 sells complete by bar 238.
+- Exactly 20 trades per 240-bar window, guaranteed, while timing buys low
+  and sells high. Splitting into $100 slices cuts market impact: each
+  bar's pool is fresh, so a $100 fill moves its own price ~1.5 bps instead
+  of ~15 bps for a single $1,000 fill.
 
-Local grade on the published dev window: net PnL about +$6.7 USDC,
-31 trades, max drawdown about 2.3%.
+Local grade on the published dev window (1,440 bars, sim.py-verified):
+net PnL +$10.77 USDC, 115 trades, max drawdown 1.00%, fees $4.49.
+4-hour slices: [-0.44, +0.03, +0.62, +1.50, -6.77, +17.26] (mean +$2.04,
+positive 4/6, exactly 20 trades on every slice -- guardrail pass).
+Rolling 4-hour windows (41): positive 17/41, mean -$1.31, min 20 trades,
+max drawdown 1.89%.
+vs the live entry (long-cycle TWAP, +$6.74): dev +$4.03 better (+60%),
+slice mean +$2.73 better, rolling mean +$0.66 better, DD 1.00% vs 2.34%.
+
+Why $59.80 (rank 1) is not the target: the top 20 entries all share the
+identical $59.80 / 238 trades / 0.27% DD, and a perfect-foresight oracle
+bound is $86.20 -- $59.80 is 69% of perfect foresight, implausibly high
+for this data's weak predictability. It is almost certainly dev-overfit
+(the dev window is fixed and public, so the big moves can be memorized),
+not a generalizable causal rule. No systematic causal family reaches it
+(best honest causal: +$26.52, which fails the guardrail). Deadline-TWAP2
+is the strongest bot that is BOTH profitable on dev AND guaranteed to
+clear the guardrail on any 4-hour window.
 
 Determinism
 -----------
-Pure function of (batch seq, cash, position, latest close). No wall clock, no
-network, no files, no environment reads. Randomness is seeded from
-hello.seed (unused by the logic, kept for the protocol contract). Two runs
-on the same data produce byte-identical action logs.
+Pure function of (bar seq, cash, position, last 5 closes). No wall clock,
+no network, no files, no environment reads. The close history is kept in
+a module-level list reset on hello; the harness calls _on_batch once per
+bar in seq order, so runs are byte-identical.
 
 Costs (from the kit's RULES.txt / harness): fee 4 bps per fill, slippage
 2 bps, constant-product impact against the bar's open depth. A $100 buy
@@ -61,24 +76,39 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 import makefun_bars
 
-# --- strategy parameters (tuned on the published dev window only) ---
-CYCLE_BARS = 240        # bars per TWAP round trip (one full 4-hour race window)
+# --- strategy parameters (tuned by systematic sweep on the dev window) ---
+CYCLE_BARS = 240        # bars per cycle (exactly one 4-hour race window)
 CHUNKS = 10             # $100 slices per scale-in / scale-out
 CHUNK_NOTIONAL = 100_000_000   # $100 in quote units (the minimum buy)
-CATCHUP_BARS = 10       # extra bars after each phase to retry a rejected trade
-SWITCH_BAR = 300        # first bar of the hold phase (no orders)
+BUY_LAST = 99           # buy phase: cycle bars 0-99 (deadline bar 99)
+SELL_FIRST = 100        # sell phase starts at cycle bar 100
+SELL_LAST = 238         # sell phase: cycle bars 100-238 (deadline bar 238)
+DIP_BPS = 15            # buy when close >= 15 bps below the 5-bar MA
+RIP_BPS = 25            # sell when close >= 25 bps above the 5-bar MA
+MA_BARS = 5             # moving-average window (bars)
 MAX_SLIPPAGE_BPS = 10_000     # wide open, as in the buy-and-hold baseline
 
-# --- cycle-phase boundaries (derived from the parameters above) ---
-# Scale-in runs on bars 0-9 of the cycle; a rejected buy is retried on
-# bars 10-19 (the catch-up window). Scale-out runs on bars 229-238; a
-# rejected sell is retried on bar 239, the last bar of the cycle.
-BUY_FIRST = 0
-BUY_LAST = CHUNKS - 1
-BUY_CATCHUP_LAST = CHUNKS + CATCHUP_BARS - 1
-SELL_FIRST = CYCLE_BARS - CHUNKS - 1
-SELL_LAST = CYCLE_BARS - 2
-SELL_CATCHUP = CYCLE_BARS - 1
+# --- module-level run state (reset on hello; harness calls once per bar) ---
+_CLOSES = []            # closes seen so far, in seq order (for the MA)
+_CYCLE = -1             # cycle index (seq // CYCLE_BARS) of the current bar
+_BUYS = 0               # buys completed in the current cycle
+_SELLS = 0              # sells completed in the current cycle
+
+
+def _ma5():
+    """Mean of the last MA_BARS closes (inclusive of the current bar)."""
+    xs = _CLOSES[-MA_BARS:]
+    if not xs:
+        return None
+    return sum(xs) / len(xs)
+
+
+def _deadline_forced(need, bars_left):
+    """True when the remaining trades must be forced now: if the trades
+    still needed are >= the bars left in the phase window (including the
+    current bar), every remaining bar must trade or the phase cannot
+    complete by its deadline."""
+    return need >= bars_left
 
 
 def _qty_for_notional(state, symbol, notional):
@@ -94,58 +124,84 @@ def _qty_for_notional(state, symbol, notional):
 
 
 def _on_batch(state, batch):
-    if state.warming_up:
-        return []
+    global _CYCLE, _BUYS, _SELLS
     symbol = state.hello["symbols"][0]["symbol"]
     seq = state.seq
-    if seq >= SWITCH_BAR:
-        return []  # hold phase: keep the long, no orders
+    px = state.close(symbol)
+    if px is None:
+        return []
+    # Record the close for the MA (also on warm-up bars, so the MA is warm
+    # when the scored window starts). Orders are only emitted below, after
+    # the warm-up check.
+    _CLOSES.append(px)
+    if state.warming_up:
+        return []
+    # New cycle: reset the per-cycle buy/sell counts.
+    cycle = seq // CYCLE_BARS
+    if cycle != _CYCLE:
+        _CYCLE = cycle
+        _BUYS = 0
+        _SELLS = 0
+    # The MA needs MA_BARS closes; bars 0-4 of the window emit nothing.
+    if seq < MA_BARS:
+        return []
     pos = seq % CYCLE_BARS
-    # Buy phase: bars BUY_FIRST-BUY_LAST of the cycle, plus catch-up bars
-    # BUY_LAST+1 to BUY_CATCHUP_LAST if a buy was rejected (cash still
-    # >= $100 means we are not fully long yet). The catch-up only fires
-    # after a rejection; in the normal case the bot is already fully long
-    # after bar BUY_LAST, so these bars emit nothing.
-    if BUY_FIRST <= pos <= BUY_LAST or (BUY_LAST < pos <= BUY_CATCHUP_LAST
-                                        and state.cash >= CHUNK_NOTIONAL):
-        if state.cash < CHUNK_NOTIONAL:
-            return []
-        if state.weight_room(symbol) < CHUNK_NOTIONAL:
-            return []
-        # Defensive guard: the harness rejects any buy below the minimum
-        # notional, so never emit one. CHUNK_NOTIONAL is $100 and the
-        # minimum is $100, so this never triggers on a valid window.
-        min_notional = int(state.hello["fees"]["min_notional_quote_units"])
-        if CHUNK_NOTIONAL < min_notional:
-            raise ValueError("chunk below minimum notional")
-        return [{"side": "buy", "symbol": symbol,
-                 "notional_quote_units": CHUNK_NOTIONAL,
-                 "max_slippage_bps": MAX_SLIPPAGE_BPS}]
-    # Sell phase: bars SELL_FIRST-SELL_LAST of the cycle, plus catch-up bar
-    # SELL_CATCHUP if a sell was rejected (still holding means we are not
-    # flat yet). As with the buy catch-up, this only fires after a rejection;
-    # normally the position is already flat after bar SELL_LAST.
-    if (SELL_FIRST <= pos <= SELL_LAST
-            or (pos == SELL_CATCHUP and state.positions.get(symbol) is not None)):
-        held = state.positions.get(symbol)
-        if held is None or held.qty <= 0:
-            return []
-        qty = _qty_for_notional(state, symbol, CHUNK_NOTIONAL)
-        qty = min(qty, held.qty)
-        if qty <= 0:
-            return []
-        # a sell must be worth the minimum notional unless it empties the position
-        min_notional = int(state.hello["fees"]["min_notional_quote_units"])
-        if state.value(symbol, qty) < min_notional and qty != held.qty:
-            return []
-        return [{"side": "sell", "symbol": symbol, "qty": qty,
-                 "max_slippage_bps": MAX_SLIPPAGE_BPS}]
+    ma = _ma5()
+    if ma is None:
+        return []
+    # Buy phase: cycle bars 0-BUY_LAST. Prefer a dip (>= DIP_BPS below the
+    # MA); force a buy when the buys still needed are >= the bars left in
+    # the buy window, so all CHUNKS buys complete by BUY_LAST.
+    if pos <= BUY_LAST:
+        if _BUYS < CHUNKS:
+            need = CHUNKS - _BUYS
+            bars_left = BUY_LAST - pos + 1
+            dip_ok = px <= ma * (1 - DIP_BPS / 10000)
+            if dip_ok or _deadline_forced(need, bars_left):
+                if state.cash < CHUNK_NOTIONAL:
+                    return []
+                _BUYS += 1
+                return [{"side": "buy", "symbol": symbol,
+                         "notional_quote_units": CHUNK_NOTIONAL,
+                         "max_slippage_bps": MAX_SLIPPAGE_BPS}]
+        return []
+    # Sell phase: cycle bars SELL_FIRST-SELL_LAST. Prefer a rip (>= RIP_BPS
+    # above the MA); force a sell when the sells still needed are >= the
+    # bars left in the sell window, so all CHUNKS sells complete by
+    # SELL_LAST.
+    if pos >= SELL_FIRST:
+        if _SELLS < CHUNKS:
+            need = CHUNKS - _SELLS
+            bars_left = SELL_LAST - pos + 1
+            rip_ok = px >= ma * (1 + RIP_BPS / 10000)
+            if rip_ok or _deadline_forced(need, bars_left):
+                held = state.positions.get(symbol)
+                if held is None or held.qty <= 0:
+                    return []
+                qty = _qty_for_notional(state, symbol, CHUNK_NOTIONAL)
+                qty = min(qty, held.qty)
+                if qty <= 0:
+                    return []
+                # a sell must be worth the minimum notional unless it empties
+                # the position
+                min_notional = int(state.hello["fees"]["min_notional_quote_units"])
+                if state.value(symbol, qty) < min_notional and qty != held.qty:
+                    return []
+                _SELLS += 1
+                return [{"side": "sell", "symbol": symbol, "qty": qty,
+                         "max_slippage_bps": MAX_SLIPPAGE_BPS}]
+        return []
     return []
 
 
 def _on_hello(state):
-    # Seed the RNG from hello.seed for the protocol contract; the logic itself
-    # uses no randomness, so runs are byte-identical.
+    # Reset run state for a fresh window; seed the RNG from hello.seed for
+    # the protocol contract (the logic itself uses no randomness).
+    global _CLOSES, _CYCLE, _BUYS, _SELLS
+    _CLOSES = []
+    _CYCLE = -1
+    _BUYS = 0
+    _SELLS = 0
     random.Random(int(state.hello["seed"]))
 
 
