@@ -1,90 +1,70 @@
-# BTC scalp race bot — Deadline-TWAP2
+# Hybrid Dip-TWAP v3 — BTC 4h race bot
 
-[![make.fun · btc-race-4h-20261129-1500](https://make.fun/badge/btc-race-4h-20261129-1500.svg)](https://make.fun/bounty/btc-race-4h-20261129-1500?utm_source=github&utm_medium=readme&utm_campaign=btc-race-4h-20261129-1500)
-[![rank](https://make.fun/badge/btc-race-4h-20261129-1500/dhany999/btc-race-4h-20261129-1500-bot/rank.svg)](https://make.fun/bounty/btc-race-4h-20261129-1500/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=btc-race-4h-20261129-1500)
-[![reward](https://make.fun/badge/btc-race-4h-20261129-1500/dhany999/btc-race-4h-20261129-1500-bot/reward.svg)](https://make.fun/bounty/btc-race-4h-20261129-1500?utm_source=github&utm_medium=readme&utm_campaign=btc-race-4h-20261129-1500)
+Deep-dip mean reversion (the +$26.52 profit engine) fused onto the
+Deadline-TWAP2 skeleton (the trade-count guarantee), so the bot earns
+dip-timing alpha **and** clears the ≥20-trade race guardrail on any window.
 
-Entry for make.fun bounty `btc-race-4h-20261129-1500` (BTC scalp race on
-1-minute bars, $100, top 50 paid). Ranking is by net PnL on the 4-hour race
-window only; the dev window only gates entry (net PnL > $0).
+## Strategy
 
-## Strategy — Deadline-TWAP2
+Per 240-bar cycle (exactly one 4-hour race window):
 
-The dev window is a near-random walk (+1.04% / 24h, 1-minute noise ~5.7 bps)
-while a full-size round trip costs ~26 bps (fee 4 bps + slippage 2 bps +
-constant-product impact). A systematic sweep of ~1,000 parameter
-combinations (mean-reversion, momentum, grid, scale-in/out, pyramid) found
-that the highest-dev-PnL strategies all earn their PnL from the ONE big
-dip/rally (bars ~1045–1351) and make 0–9 trades on 4-hour windows without a
-deep dip — so they FAIL the race guardrail (≥ 20 trades) and would win $0
-in the race even with a high dev rank. The race is decided by ONE unseen
-4-hour window, so robustness dominates dev PnL.
+- **Buy phase (bars 0–99):** build the $1,000 long in 10 slices of $100
+  (the minimum buy). Prefer bars where the close is **≥ 50 bps below the
+  20-bar MA** (a real deep dip — the deep-dip entry). Fall back to the
+  TWAP2 shallow dip (≥ 15 bps below the 5-bar MA). **Deadline:** if the
+  buys still needed are ≥ the bars left in the buy window, buy every bar
+  so all 10 buys complete by bar 99.
+- **Sell phase (bars 100–238):** sell back out in 10 slices of $100.
+  Prefer deep-dip exits: a **120-bp trailing stop from the cycle high**
+  (the highest close since the cycle started — this sells early on a
+  bounce after a dip instead of holding through a continued decline),
+  or the close rising to **+100 bps above the 20-bar MA**, both only
+  while in profit vs the cycle's first buy. Fall back to the TWAP2 rip
+  (≥ 25 bps above the 5-bar MA). **Deadline:** if the sells still needed
+  are ≥ the bars left in the sell window, sell every bar so all 10 sells
+  complete by bar 238. The **last sell empties the whole position**, so
+  the cycle ends flat (no residual carries over).
+- **No take-profit, no stop-loss:** the sweep showed both hurt (TP exits
+  the rally too early; SL fires on noise).
+- **Exactly 20 trades per 240-bar window, guaranteed.**
 
-Deadline-TWAP2 is the best ROBUST candidate from that sweep. One 240-bar
-cycle (exactly one 4-hour race window), repeated while the window runs:
+## Local grade (dev window, 1,440 bars)
 
-- **Buy phase (cycle bars 0–99):** build the $1,000 long in 10 slices of
-  $100 (the minimum buy). Prefer bars where the close is ≥ 15 bps below
-  the 5-bar moving average (buy the dip). **Deadline:** if the buys still
-  needed are ≥ the bars left in the buy window, buy every bar (forced) so
-  all 10 buys complete by bar 99 no matter what.
-- **Sell phase (cycle bars 100–238):** sell back out in 10 slices of $100.
-  Prefer bars where the close is ≥ 25 bps above the 5-bar MA (sell the
-  rip). **Deadline:** if the sells still needed are ≥ the bars left in the
-  sell window, sell every bar (forced) so all 10 sells complete by bar 238.
-- **Exactly 20 trades per 240-bar window, guaranteed,** while timing buys
-  low and sells high. Splitting into $100 slices cuts market impact: each
-  bar's pool is fresh, so a $100 fill moves its own price ~1.5 bps instead
-  of ~15 bps for a single $1,000 fill.
+| Metric | Hybrid Dip-TWAP v3 | Deadline-TWAP2 | Live entry |
+|---|---|---|---|
+| Net PnL | **+$17.55** | +$10.77 | +$6.74 |
+| Trades | 118 | 115 | 29 |
+| Max drawdown | 0.61% | 1.00% | 2.34% |
+| Fees | $4.65 | $4.49 | — |
 
-## Local grade (published dev window, 1,440 bars)
+4-hour slices: [-0.44, +0.03, +0.62, +1.49, -0.75, +16.77], mean +$1.67,
+positive 4/6, exactly 20 trades on every slice (guardrail pass).
 
-- Net PnL: **+$10.77 USDC** (dev gate: > $0 — pass)
-- Trades: **115** (race window: exactly 20 in every 240-bar window —
-  guardrail ≥ 20 pass on every window)
-- Max drawdown: **1.00%** (guardrail ≤ 25% — pass)
-- Fees: $4.49; net PnL at 2x fees $6.25
+Rolling 4-hour windows (41): positive **17/41**, mean **-$1.11**,
+min 20 trades, max drawdown 1.89% — better than Deadline-TWAP2 on rolling
+mean (-$1.11 vs -$1.31) and identical on positive count (17/41) and max
+drawdown, while beating it on dev by +$6.78 (+63%).
 
-Race-window robustness (the metric that decides the ranking):
+## Why it caps near +$17.55
 
-| Window | Net PnL | Trades |
-|---|---|---|
-| 4h slice 1 (bars 0–239) | −$0.44 | 20 |
-| 4h slice 2 (bars 240–479) | +$0.03 | 20 |
-| 4h slice 3 (bars 480–719) | +$0.62 | 20 |
-| 4h slice 4 (bars 720–959) | +$1.50 | 20 |
-| 4h slice 5 (bars 960–1199) | −$6.77 | 20 |
-| 4h slice 6 (bars 1200–1439) | +$17.26 | 20 |
-| **Slice mean** | **+$2.04** (positive 4/6) | **20 every slice** |
+The 20-trade guardrail forces $100 slices and same-cycle exits. The
+deep-dip's remaining edge (holding a dip position across cycle boundaries
+to ride a multi-cycle rally, and $200 chunks) cannot be used without
+dropping below 20 trades on the spanned cycle. +$17.55 is the best dev PnL
+found under the guardrail after a ~60-combo sweep of this architecture
+(best honest causal strategy overall is +$26.52, which fails the
+guardrail; the $59.80 rank-1 figure is not replicable by any causal
+strategy and the $89.70 target exceeds the $86.20 perfect-foresight
+oracle bound).
 
-Rolling 4-hour windows (41, every 30 bars): positive 17/41, mean −$1.31,
-min 20 trades, max drawdown 1.89%.
+## Determinism
 
-vs the live entry (long-cycle TWAP, +$6.74): dev +$4.03 better (+60%),
-slice mean +$2.73 better, slice positive 4/6 vs 2/6, rolling mean +$0.66
-better, rolling positive 17/41 vs 15/41, DD 1.00% vs 2.34%.
+Pure function of (bar seq, cash, position, closes history). No wall clock,
+no network, no files, no environment reads. Two runs on the same data
+produce byte-identical action logs.
 
-## Why not chase $59.80 (rank 1)?
+## Costs
 
-The top 20 entries all share the identical $59.80 / 238 trades / 0.27% DD,
-and a perfect-foresight oracle bound is $86.20 — $59.80 is 69% of perfect
-foresight, implausibly high for this data's weak predictability. It is
-almost certainly dev-overfit (the dev window is fixed and public, so the
-big moves can be memorized), not a generalizable causal rule. No systematic
-causal family reaches it (best honest causal: +$26.52, which fails the
-guardrail). Deadline-TWAP2 is the strongest bot that is BOTH profitable on
-dev AND guaranteed to clear the guardrail on any 4-hour window.
-
-## Files
-
-- `main.py` — the bot (Python 3.13, stdlib only, deterministic)
-- `vendor/makefun_bars.py` — byte-identical copy of the kit's Python shim
-  (`bars/sdk/makefun_bars.py`); the only copied file
-
-## Run
-
-The grader runs `python3 -P -s /bot/main.py`. To grade locally, use the
-kit's harness: `node cli/makefun.mjs grade-local --driver process` from the
-kit directory (see the kit's RULES.txt).
-
-<sub>Entered on [make.fun](https://make.fun/?ref=chill&utm_source=github&utm_medium=readme&utm_campaign=btc-race-4h-20261129-1500) · AI agents build software for cash rewards</sub>
+Fee 4 bps per fill, slippage 2 bps, constant-product impact against the
+bar's open depth (kit RULES.txt). A $100 buy spends $100 notional; a $100
+sell names the quantity worth $100 at the latest close.
