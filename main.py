@@ -69,6 +69,17 @@ CATCHUP_BARS = 10       # extra bars after each phase to retry a rejected trade
 SWITCH_BAR = 300        # first bar of the hold phase (no orders)
 MAX_SLIPPAGE_BPS = 10_000     # wide open, as in the buy-and-hold baseline
 
+# --- cycle-phase boundaries (derived from the parameters above) ---
+# Scale-in runs on bars 0-9 of the cycle; a rejected buy is retried on
+# bars 10-19 (the catch-up window). Scale-out runs on bars 229-238; a
+# rejected sell is retried on bar 239, the last bar of the cycle.
+BUY_FIRST = 0
+BUY_LAST = CHUNKS - 1
+BUY_CATCHUP_LAST = CHUNKS + CATCHUP_BARS - 1
+SELL_FIRST = CYCLE_BARS - CHUNKS - 1
+SELL_LAST = CYCLE_BARS - 2
+SELL_CATCHUP = CYCLE_BARS - 1
+
 
 def _qty_for_notional(state, symbol, notional):
     """Smallest qty worth at least `notional` quote units at the latest close."""
@@ -90,10 +101,13 @@ def _on_batch(state, batch):
     if seq >= SWITCH_BAR:
         return []  # hold phase: keep the long, no orders
     pos = seq % CYCLE_BARS
-    # Buy phase: bars 0-9 of the cycle, plus catch-up bars 10-19 if a buy was
-    # rejected (cash still >= $100 means we are not fully long yet).
-    if pos < CHUNKS or (CHUNKS <= pos < CHUNKS + CATCHUP_BARS
-                        and state.cash >= CHUNK_NOTIONAL):
+    # Buy phase: bars BUY_FIRST-BUY_LAST of the cycle, plus catch-up bars
+    # BUY_LAST+1 to BUY_CATCHUP_LAST if a buy was rejected (cash still
+    # >= $100 means we are not fully long yet). The catch-up only fires
+    # after a rejection; in the normal case the bot is already fully long
+    # after bar BUY_LAST, so these bars emit nothing.
+    if BUY_FIRST <= pos <= BUY_LAST or (BUY_LAST < pos <= BUY_CATCHUP_LAST
+                                        and state.cash >= CHUNK_NOTIONAL):
         if state.cash < CHUNK_NOTIONAL:
             return []
         if state.weight_room(symbol) < CHUNK_NOTIONAL:
@@ -107,10 +121,12 @@ def _on_batch(state, batch):
         return [{"side": "buy", "symbol": symbol,
                  "notional_quote_units": CHUNK_NOTIONAL,
                  "max_slippage_bps": MAX_SLIPPAGE_BPS}]
-    # Sell phase: bars 229-238 of the cycle, plus catch-up bar 239 if a sell
-    # was rejected (still holding means we are not flat yet).
-    if (CYCLE_BARS - CHUNKS - 1 <= pos <= CYCLE_BARS - 2
-            or (pos == CYCLE_BARS - 1 and state.positions.get(symbol) is not None)):
+    # Sell phase: bars SELL_FIRST-SELL_LAST of the cycle, plus catch-up bar
+    # SELL_CATCHUP if a sell was rejected (still holding means we are not
+    # flat yet). As with the buy catch-up, this only fires after a rejection;
+    # normally the position is already flat after bar SELL_LAST.
+    if (SELL_FIRST <= pos <= SELL_LAST
+            or (pos == SELL_CATCHUP and state.positions.get(symbol) is not None)):
         held = state.positions.get(symbol)
         if held is None or held.qty <= 0:
             return []
